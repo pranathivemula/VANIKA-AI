@@ -1,478 +1,1736 @@
 
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-const menu = [
-  { name: "Home", icon: "⌂" },
-  { name: "Ledger", icon: "▤" },
-  { name: "Stock", icon: "▦" },
-  { name: "Transactions", icon: "↔" },
-];
+const API = "http://localhost:8000";
 
-const transactions = [
-  { name: "Ravi Kumar", detail: "Credit added", amount: "+₹500", type: "credit" },
-  { name: "Product sale", detail: "Rice · 5 kg", amount: "+₹750", type: "sale" },
-  { name: "Sita Devi", detail: "Payment received", amount: "₹1,000", type: "payment" },
-  { name: "Stock purchase", detail: "Cooking oil · 10 L", amount: "₹1,200", type: "purchase" },
-];
-
-function App() {
-  
-const [active, setActive] = useState("Home");
-const [language, setLanguage] = useState("English");
-const [listening, setListening] = useState(false);
-const [status, setStatus] = useState("idle");
-const [transcript, setTranscript] = useState("");
-const [extractedData, setExtractedData] = useState(null);
-const [showDebug, setShowDebug] = useState(false);
-const [errorMessage, setErrorMessage] = useState("");
-
-const languageCodes = {
+const LANGS = {
   English: "en-IN",
-  "తెలుగు": "te-IN",
-  "हिन्दी": "hi-IN",
-  "தமிழ்": "ta-IN",
-  "ಕನ್ನಡ": "kn-IN",
-  "മലയാളം": "ml-IN",
-  "বাংলা": "bn-IN",
-  "मराठी": "mr-IN",
-  "ગુજરાતી": "gu-IN",
-  "ਪੰਜਾਬੀ": "pa-IN",
-  "ଓଡ଼ିଆ": "or-IN",
-  "অসমীয়া": "as-IN",
-  "اردو": "ur-IN",
+  తెలుగు: "te-IN",
+  हिन्दी: "hi-IN",
+  தமிழ்: "ta-IN",
+  ಕನ್ನಡ: "kn-IN",
+  മലയാളം: "ml-IN",
+  বাংলা: "bn-IN",
+  मराठी: "mr-IN",
+  ગુજરાતી: "gu-IN",
+  ਪੰਜਾਬੀ: "pa-IN",
+  ଓଡ଼ିଆ: "od-IN",
+  অসমীয়া: "as-IN",
+  اردو: "ur-IN"
 };
 
-function processCommand(text) {
-  const value = text.toLowerCase();
-  const amountMatch = value.match(/\d[\d,]*(?:\.\d+)?/);
-  const amount = amountMatch
-    ? Number(amountMatch[0].replace(/,/g, ""))
-    : null;
+const UNITS = [
+  "pieces", "packets", "kg", "grams", "litres", "ml",
+  "bottles", "boxes", "dozens", "bags", "cartons",
+  "bundles", "cups", "pairs", "tonnes"
+];
 
-  let intent = "get_summary";
+const copy = {
+  English: {
+    home: "Overview",
+    ledger: "Customers",
+    stock: "Inventory",
+    transactions: "Transactions",
+    help: "How to use VANIKA",
+    welcome: "Your business, your language, your voice.",
+    customers: "Customers",
+    products: "Products",
+    records: "Transactions",
+    dues: "Customer dues",
+    addCustomer: "Add customer",
+    addProduct: "Add product",
+    save: "Save",
+    cancel: "Cancel",
+    name: "Name",
+    phone: "Phone number",
+    product: "Product",
+    quantity: "Quantity",
+    amount: "Amount (₹)",
+    unit: "Unit",
+    aliases: "Other names (comma separated)",
+    threshold: "Low stock alert at",
+    voice: "Talk to VANIKA",
+    type: "Or type a command",
+    refresh: "Refresh",
+    logout: "Logout",
+    empty: "Nothing here yet.",
+    low: "Low stock",
+    available: "In stock",
+    recordSale: "Record sale",
+    payment: "Receive payment",
+    credit: "Add customer credit",
+    purchase: "Restock",
+    tutorial: "Quick guide",
+    step1: "Add your customers and products.",
+    step2: "Use the microphone or type a request in your language.",
+    step3: "Review the details and confirm before saving.",
+    confirm: "Confirm and save",
+    login: "Login",
+    register: "Create account",
+    owner: "Owner name",
+    shop: "Shop name",
+    password: "Password",
+    mobile: "Mobile number or email",
+    language: "Language",
+    recent: "Recent activity",
+    all: "All activity",
+    search: "Search"
+  }
+};
 
-  if (/udhaar|credit|उधार|బాకీ|ಸಾಲ/.test(value)) {
-    intent = "add_credit";
-  } else if (/payment|paid|చెల్లించ|भुगतान|जमा/.test(value)) {
-    intent = "record_payment";
-  } else if (/sale|sold|అమ్మ|बेचा|விற்ற/.test(value)) {
-    intent = "record_sale";
-  } else if (/purchase|bought|కొనుగోలు|खरीद/.test(value)) {
-    intent = "record_purchase";
-  } else if (/balance|बाकी कितना|బాకీ ఎంత/.test(value)) {
-    intent = "check_balance";
-  } else if (/stock|inventory|స్టాక్|माल कितना/.test(value)) {
-    intent = "check_stock";
-  } else if (/undo|వెనక్కి|वापस करो/.test(value)) {
-    intent = "undo_last";
-  } else if (/correct|change|సరిచేయి|बदल/.test(value)) {
-    intent = "correct_last";
+const t = (lang, key) =>
+  (copy[lang] || copy.English)[key] || copy.English[key] || key;
+
+const money = n =>
+  `₹${Number(n || 0).toLocaleString("en-IN", {
+    maximumFractionDigits: 2
+  })}`;
+
+const headers = token => ({
+  Authorization: `Bearer ${token}`
+});
+
+async function request(path, token, options = {}) {
+  const res = await fetch(`${API}${path}`, {
+    ...options,
+    headers: {
+      ...(options.body instanceof FormData
+        ? {}
+        : { "Content-Type": "application/json" }),
+      ...headers(token),
+      ...(options.headers || {})
+    }
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (res.status === 401) {
+    throw new Error("Your session expired. Please log in again.");
   }
 
-  const customerNames = ["Ravi Kumar", "Sita Devi"];
-  const itemNames = ["Rice", "Cooking Oil"];
+  if (!res.ok) {
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : "Request failed."
+    );
+  }
 
-  const customer = customerNames.find(name =>
-    value.includes(name.toLowerCase())
-  ) || null;
+  return data;
+}
 
-  const item = itemNames.find(name =>
-    value.includes(name.toLowerCase())
-  ) || null;
+function Logo({ small = false }) {
+  return (
+    <div
+      className={`brand-mark ${small ? "small" : ""}`}
+      aria-label="VANIKA AI"
+    >
+      <span>V</span>
+      <i>✦</i>
+    </div>
+  );
+}
 
-  const quantityMatch = value.match(
-    /(\d+(?:\.\d+)?)\s*(kg|kgs|litre|liter|litres|l|pieces|pcs)/
+export default function App() {
+  const [token, setToken] = useState(
+    () => sessionStorage.getItem("vanika_token") || ""
   );
 
-  const result = {
-    intent,
-    customer,
-    item,
-    quantity: quantityMatch ? Number(quantityMatch[1]) : null,
-    amount,
-  };
+  const [shop, setShop] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem("vanika_shop") || "null");
+    } catch {
+      return null;
+    }
+  });
 
-  setExtractedData(result);
-  setShowDebug(true);
-  setStatus("idle");
+  const [mode, setMode] = useState("login");
 
-  const reply = amount
-    ? `I understood an amount of ${amount} rupees. Please check the details.`
-    : "I understood your command. Please check the details.";
+  const [auth, setAuth] = useState({
+    owner_name: "",
+    shop_name: "",
+    mobile: "",
+    email: "",
+    password: "",
+    preferred_language: "English"
+  });
 
-  speakReply(reply);
-}
+  const [lang, setLang] = useState("English");
+  const [page, setPage] = useState("home");
 
-function speakReply(message) {
-  if (!("speechSynthesis" in window)) return;
+  const [customers, setCustomers] = useState([]);
+  const [items, setItems] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [summary, setSummary] = useState({});
 
-  window.speechSynthesis.cancel();
+  const audioRef = useRef(null);
+  const speechRequestRef = useRef(0);
 
-  const speech = new SpeechSynthesisUtterance(message);
-  speech.lang = languageCodes[language] || "en-IN";
-  speech.rate = 0.9;
+  const [speaking, setSpeaking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  speech.onstart = () => setStatus("speaking");
-  speech.onend = () => setStatus("idle");
+  const [form, setForm] = useState(null);
+  const [voiceText, setVoiceText] = useState("");
+  const [transcript, setTranscript] = useState("");
+  const [pending, setPending] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [tutorial, setTutorial] = useState(0);
 
-  window.speechSynthesis.speak(speech);
-}
+  const [tx, setTx] = useState({
+    customer_id: "",
+    item_id: "",
+    quantity: "",
+    amount: ""
+  });
 
-function startListening() {
-  const SpeechRecognition =
-    window.SpeechRecognition ||
-    window.webkitSpeechRecognition;
+  const tr = key => t(lang, key);
 
-  if (!SpeechRecognition) {
-    setErrorMessage(
-      "Voice recognition is unavailable. Please use Chrome or Edge, or type your command."
-    );
-    return;
+  const logout = useCallback(() => {
+    stopSpeaking();
+    sessionStorage.clear();
+    setToken("");
+    setShop(null);
+    setCustomers([]);
+    setItems([]);
+    setTransactions([]);
+    setSummary({});
+    setPending(null);
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!token) return;
+
+    setBusy(true);
+    setError("");
+
+    try {
+      const [c, i, x, s] = await Promise.all([
+        request("/customers", token),
+        request("/items", token),
+        request("/transactions", token),
+        request("/summary", token)
+      ]);
+
+      setCustomers(c);
+      setItems(i);
+      setTransactions(x);
+      setSummary(s);
+    } catch (e) {
+      setError(e.message);
+
+      if (e.message.includes("session expired")) {
+        logout();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [token, logout]);
+
+  useEffect(() => {
+    if (token) load();
+  }, [token, load]);
+
+  useEffect(() => {
+    if (shop?.preferred_language) {
+      const found = Object.keys(LANGS).find(
+        k =>
+          k === shop.preferred_language ||
+          LANGS[k] === shop.preferred_language
+      );
+
+      if (found) setLang(found);
+    }
+  }, [shop]);
+
+  function stopSpeaking() {
+    speechRequestRef.current += 1;
+
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+
+    setSpeaking(false);
   }
 
-  const recognition = new SpeechRecognition();
+  async function speak(text) {
+    stopSpeaking();
 
-  recognition.lang = languageCodes[language] || "en-IN";
-  recognition.continuous = false;
-  recognition.interimResults = true;
+    const requestId = speechRequestRef.current;
+    let audioUrl = null;
 
-  setTranscript("");
-  setExtractedData(null);
-  setErrorMessage("");
-  setListening(true);
-  setStatus("listening");
+    try {
+      const code = LANGS[lang] || "en-IN";
+      let translated = text;
 
-  recognition.onresult = (event) => {
-    let finalText = "";
-    let temporaryText = "";
+      if (code !== "en-IN") {
+        const a = await fetch(`${API}/voice/translate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            target_language_code: code
+          })
+        });
 
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const result = event.results[i];
+        if (requestId !== speechRequestRef.current) return;
 
-      if (result.isFinal) {
-        finalText += result[0].transcript;
-      } else {
-        temporaryText += result[0].transcript;
+        if (a.ok) {
+          const d = await a.json();
+          translated = d.translated_text || text;
+        }
+      }
+
+      const r = await fetch(`${API}/voice/speak`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: translated,
+          language_code: code
+        })
+      });
+
+      if (requestId !== speechRequestRef.current) return;
+
+      const d = await r.json();
+
+      if (!r.ok || !d.audio) {
+        throw new Error("Speech unavailable");
+      }
+
+      const bytes = Uint8Array.from(
+        atob(d.audio),
+        c => c.charCodeAt(0)
+      );
+
+      audioUrl = URL.createObjectURL(
+        new Blob([bytes], { type: "audio/mpeg" })
+      );
+
+      const audio = new Audio(audioUrl);
+      audioRef.current = audio;
+
+      audio.onended = () => {
+        URL.revokeObjectURL(audioUrl);
+
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setSpeaking(false);
+        }
+      };
+
+      audio.onerror = () => {
+        URL.revokeObjectURL(audioUrl);
+
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setSpeaking(false);
+        }
+      };
+
+      if (requestId !== speechRequestRef.current) {
+        URL.revokeObjectURL(audioUrl);
+        return;
+      }
+
+      setSpeaking(true);
+      await audio.play();
+    } catch (e) {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+
+      if (requestId === speechRequestRef.current) {
+        setSpeaking(false);
+        setNotice(text);
       }
     }
-
-    setTranscript(finalText || temporaryText);
-
-    if (finalText) {
-      setTranscript(finalText);
-      setStatus("processing");
-      processCommand(finalText);
-    }
-  };
-
-  recognition.onerror = (event) => {
-    setErrorMessage("Voice error: " + event.error);
-    setListening(false);
-    setStatus("idle");
-  };
-
-  recognition.onend = () => {
-    setListening(false);
-    setStatus((current) =>
-      current === "listening" ? "idle" : current
-    );
-  };
-
-  try {
-    recognition.start();
-  } catch {
-    setListening(false);
-    setStatus("idle");
-    setErrorMessage("Could not start microphone. Please try again.");
   }
-}
 
+  async function authSubmit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
 
-  const stats = [
-    { title: "Today's Sales", value: "₹8,450", icon: "↗", color: "bg-purple-100 text-purple-700" },
-    { title: "Today's Expenses", value: "₹2,350", icon: "↘", color: "bg-orange-100 text-orange-700" },
-    { title: "Today's Profit", value: "₹6,100", icon: "₹", color: "bg-green-100 text-green-700" },
-    { title: "Customer Dues", value: "₹12,500", icon: "◷", color: "bg-blue-100 text-blue-700" },
-  ];
+    try {
+      const endpoint =
+        mode === "register" ? "/auth/register" : "/auth/login";
 
-  const titles = {
-    Home: "Business Overview",
-    Ledger: "Customer Ledger",
-    Stock: "Inventory Management",
-    Transactions: "All Transactions",
-  };
+      const body =
+        mode === "register"
+          ? {
+              ...auth,
+              owner_name: auth.owner_name.trim(),
+              shop_name: auth.shop_name.trim(),
+              mobile: auth.mobile.trim(),
+              email: auth.email.trim() || null
+            }
+          : {
+              mobile: auth.mobile.trim(),
+              password: auth.password
+            };
+
+      const r = await fetch(API + endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+
+      const d = await r.json();
+
+      if (!r.ok) {
+        throw new Error(d.detail || "Could not sign in.");
+      }
+
+      sessionStorage.setItem("vanika_token", d.access_token);
+      sessionStorage.setItem("vanika_shop", JSON.stringify(d.shop));
+
+      setToken(d.access_token);
+      setShop(d.shop);
+
+      setLang(
+        Object.keys(LANGS).find(
+          k => k === d.shop.preferred_language
+        ) || "English"
+      );
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEntity(e) {
+    e.preventDefault();
+
+    const isCustomer = form.kind === "customer";
+    const editing = !!form.id;
+    const path = isCustomer ? "/customers" : "/items";
+
+    const payload = isCustomer
+      ? {
+          name: form.name,
+          phone: form.phone || null
+        }
+      : {
+          name: form.name,
+          aliases: (form.aliases || "")
+            .split(",")
+            .map(x => x.trim())
+            .filter(Boolean),
+          stock_qty: Number(form.stock_qty || 0),
+          unit: (form.unit || "pieces").trim(),
+          low_stock_threshold: Number(
+            form.low_stock_threshold || 0
+          )
+        };
+
+    try {
+      await request(
+        editing ? `${path}/${form.id}` : path,
+        token,
+        {
+          method: editing ? "PATCH" : "POST",
+          body: JSON.stringify(payload)
+        }
+      );
+
+      setForm(null);
+      setNotice(isCustomer ? "Customer saved." : "Product saved.");
+      await load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function removeEntity(kind, id) {
+    if (
+      !confirm(
+        "Delete this record? Records with transaction history cannot be deleted."
+      )
+    ) {
+      return;
+    }
+
+    try {
+      await request(
+        `${kind === "customer" ? "/customers" : "/items"}/${id}`,
+        token,
+        { method: "DELETE" }
+      );
+
+      setNotice("Deleted.");
+      await load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function saveTransaction(kind, e) {
+    e.preventDefault();
+
+    const body = {
+      customer_id: Number(tx.customer_id),
+      item_id: Number(tx.item_id),
+      quantity: Number(tx.quantity),
+      amount: Number(tx.amount)
+    };
+
+    if (kind === "payment" || kind === "credit") {
+      delete body.item_id;
+    }
+
+    if (kind === "purchase") {
+      delete body.customer_id;
+    }
+
+    try {
+      await request(
+        kind === "sale"
+          ? "/sales"
+          : kind === "payment"
+            ? "/payments"
+            : kind === "credit"
+              ? "/credit"
+              : "/purchases",
+        token,
+        {
+          method: "POST",
+          body: JSON.stringify(body)
+        }
+      );
+
+      setTx({
+        customer_id: "",
+        item_id: "",
+        quantity: "",
+        amount: ""
+      });
+
+      setForm(null);
+      setNotice("Transaction saved successfully.");
+      await load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function runCommand(text) {
+    stopSpeaking();
+    setTranscript(text);
+    setError("");
+    setNotice("");
+    setPending(null);
+
+    try {
+      const d = await request("/voice/understand", token, {
+        method: "POST",
+        body: JSON.stringify({ raw_text: text })
+      });
+
+      if (d.needs_clarification) {
+        const msg =
+          d.clarification || "Please provide more details.";
+
+        setError(msg);
+        speak(msg);
+        return;
+      }
+
+      const c = customers.find(x => x.id === d.customer_id);
+      const i = items.find(x => x.id === d.item_id);
+
+      const p = {
+        ...d,
+        customer: c?.name,
+        item: i?.name
+      };
+
+      if (
+        [
+          "add_credit",
+          "record_payment",
+          "record_sale",
+          "record_purchase"
+        ].includes(d.intent)
+      ) {
+        if (
+          (
+            ["add_credit", "record_payment", "record_sale"].includes(
+              d.intent
+            ) &&
+            !c
+          ) ||
+          (
+            ["record_sale", "record_purchase"].includes(d.intent) &&
+            !i
+          ) ||
+          (
+            ["record_sale", "record_purchase"].includes(d.intent) &&
+            !d.quantity
+          ) ||
+          !d.amount
+        ) {
+          setError(
+            "Please say the customer or product, quantity and amount clearly."
+          );
+          return;
+        }
+
+        setPending(p);
+      } else if (d.intent === "check_balance" && c) {
+        const msg = `${c.name}'s outstanding balance is ${money(c.balance)}.`;
+        setNotice(msg);
+        speak(msg);
+      } else if (d.intent === "check_stock") {
+        let msg = "";
+
+        if (d.scope === "low") {
+          const lowItems = items.filter(
+            x =>
+              Number(x.stock_qty) <=
+              Number(x.low_stock_threshold)
+          );
+
+          msg = lowItems.length
+            ? "Low stock items: " +
+              lowItems
+                .map(x => `${x.name}: ${x.stock_qty} ${x.unit}`)
+                .join(". ")
+            : "All products have sufficient stock.";
+        } else if (d.scope === "all") {
+          msg = items.length
+            ? items
+                .map(x => `${x.name}: ${x.stock_qty} ${x.unit}`)
+                .join(". ")
+            : "No products have been added yet.";
+        } else if (i) {
+          msg = `${i.name}: ${i.stock_qty} ${i.unit}.`;
+
+          if (
+            Number(i.stock_qty) <=
+            Number(i.low_stock_threshold)
+          ) {
+            msg += " This product is low in stock.";
+          }
+        } else {
+          msg = "Please specify a product.";
+        }
+
+        setNotice(msg);
+        speak(msg);
+      } else if (d.intent === "get_summary") {
+        const msg = `You have ${customers.length} customers and ${items.length} products.`;
+        setNotice(msg);
+        speak(msg);
+      } else {
+        setError("That voice action is not available yet. No data was changed.");
+      }
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function confirmVoice() {
+    const p = pending;
+
+    const map = {
+      add_credit: [
+        "/credit",
+        { customer_id: p.customer_id, amount: p.amount }
+      ],
+      record_payment: [
+        "/payments",
+        { customer_id: p.customer_id, amount: p.amount }
+      ],
+      record_sale: [
+        "/sales",
+        {
+          customer_id: p.customer_id,
+          item_id: p.item_id,
+          quantity: p.quantity,
+          amount: p.amount
+        }
+      ],
+      record_purchase: [
+        "/purchases",
+        {
+          item_id: p.item_id,
+          quantity: p.quantity,
+          amount: p.amount
+        }
+      ]
+    };
+
+    const [url, body] = map[p.intent];
+
+    try {
+      await request(url, token, {
+        method: "POST",
+        body: JSON.stringify(body)
+      });
+
+      setPending(null);
+      setNotice("Saved successfully.");
+      await load();
+      speak("Your transaction has been saved.");
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function listen() {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setError("Use Chrome or Edge and allow microphone access.");
+      return;
+    }
+
+    let stream;
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: true
+      });
+
+      setListening(true);
+
+      const rec = new MediaRecorder(stream);
+      const chunks = [];
+
+      rec.ondataavailable = e => {
+        if (e.data.size) chunks.push(e.data);
+      };
+
+      rec.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        setListening(false);
+
+        try {
+          const fd = new FormData();
+
+          fd.append(
+            "file",
+            new Blob(chunks, {
+              type: rec.mimeType || "audio/webm"
+            }),
+            "voice.webm"
+          );
+
+          fd.append("language_code", "unknown");
+
+          const r = await fetch(`${API}/voice/transcribe`, {
+            method: "POST",
+            headers: headers(token),
+            body: fd
+          });
+
+          const d = await r.json();
+
+          if (!r.ok) {
+            throw new Error(d.detail || "Transcription failed");
+          }
+
+          const text = d.transcript || d.text || "";
+
+          if (!text) {
+            throw new Error("No speech detected.");
+          }
+
+          runCommand(text);
+        } catch (e) {
+          setError(e.message);
+        }
+      };
+
+      rec.start();
+
+      setTimeout(() => {
+        if (rec.state !== "inactive") rec.stop();
+      }, 6000);
+    } catch (e) {
+      stream?.getTracks().forEach(t => t.stop());
+      setListening(false);
+      setError("Microphone permission was not granted.");
+    }
+  }
+
+  const totalDues = customers.reduce(
+    (n, c) => n + Number(c.balance || 0),
+    0
+  );
+
+  const sorted = useMemo(
+    () =>
+      [...transactions].sort(
+        (a, b) =>
+          new Date(b.created_at || 0) -
+          new Date(a.created_at || 0)
+      ),
+    [transactions]
+  );
+
+  const title = {
+    home: tr("home"),
+    ledger: tr("customers"),
+    stock: tr("stock"),
+    transactions: tr("transactions"),
+    help: tr("help")
+  }[page];
+
+  if (!token) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <Logo />
+          <p className="eyebrow">
+            YOUR BUSINESS. YOUR LANGUAGE. YOUR VOICE.
+          </p>
+
+          <h1>
+            {mode === "login" ? tr("login") : tr("register")}
+          </h1>
+
+          <p className="muted">
+            A simpler way to run your shop.
+          </p>
+
+          <form onSubmit={authSubmit} className="stack">
+            {mode === "register" && (
+              <>
+                <input
+                  required
+                  placeholder={tr("owner")}
+                  value={auth.owner_name}
+                  onChange={e =>
+                    setAuth({
+                      ...auth,
+                      owner_name: e.target.value
+                    })
+                  }
+                />
+
+                <input
+                  required
+                  placeholder={tr("shop")}
+                  value={auth.shop_name}
+                  onChange={e =>
+                    setAuth({
+                      ...auth,
+                      shop_name: e.target.value
+                    })
+                  }
+                />
+
+                <input
+                  type="email"
+                  placeholder="Email (optional)"
+                  value={auth.email}
+                  onChange={e =>
+                    setAuth({
+                      ...auth,
+                      email: e.target.value
+                    })
+                  }
+                />
+
+                <select
+                  value={auth.preferred_language}
+                  onChange={e =>
+                    setAuth({
+                      ...auth,
+                      preferred_language: e.target.value
+                    })
+                  }
+                >
+                  {Object.keys(LANGS).map(x => (
+                    <option key={x}>{x}</option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            <input
+              required
+              placeholder={tr("mobile")}
+              value={auth.mobile}
+              onChange={e =>
+                setAuth({
+                  ...auth,
+                  mobile: e.target.value
+                })
+              }
+            />
+
+            <input
+              required
+              minLength={8}
+              type="password"
+              placeholder={tr("password")}
+              value={auth.password}
+              onChange={e =>
+                setAuth({
+                  ...auth,
+                  password: e.target.value
+                })
+              }
+            />
+
+            {error && <p className="error">{error}</p>}
+
+            <button disabled={busy} className="primary">
+              {busy
+                ? "Please wait…"
+                : mode === "login"
+                  ? tr("login")
+                  : tr("register")}
+            </button>
+          </form>
+
+          <button
+            className="text-button"
+            onClick={() => {
+              setMode(mode === "login" ? "register" : "login");
+              setError("");
+            }}
+          >
+            {mode === "login"
+              ? "New here? Create an account"
+              : "Already registered? Login"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[#FAF8FD] text-[#35245B] md:flex">
-
-      {/* SIDEBAR */}
-      <aside className="w-full border-b border-purple-100 bg-white p-5 md:min-h-screen md:w-64 md:border-b-0 md:border-r">
-        <div className="mb-8 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#35245B] text-xl font-bold text-white">
-            V
-          </div>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <Logo small />
           <div>
-            <h1 className="text-xl font-bold tracking-wide">VANIKA AI</h1>
-            <p className="text-xs text-gray-400">Your Business Assistant</p>
+            <b>VANIKA AI</b>
+            <small>Business companion</small>
           </div>
         </div>
 
-        <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-gray-400">
-          Workspace
-        </p>
+        <div className="side-label">WORKSPACE</div>
 
-        <nav className="flex gap-2 overflow-x-auto md:flex-col">
-          {menu.map((item) => (
-            <button
-              key={item.name}
-              onClick={() => setActive(item.name)}
-              className={`flex min-w-fit items-center gap-3 rounded-xl px-4 py-3 text-left transition ${
-                active === item.name
-                  ? "bg-[#35245B] font-semibold text-white shadow-md"
-                  : "text-gray-500 hover:bg-purple-50 hover:text-[#35245B]"
-              }`}
-            >
-              <span className="text-xl">{item.icon}</span>
-              <span className="text-sm">{item.name}</span>
+        {[
+          ["home", "⌂"],
+          ["ledger", "♙"],
+          ["stock", "▦"],
+          ["transactions", "↔"],
+          ["help", "✦"]
+        ].map(([id, ic]) => (
+          <button
+            key={id}
+            className={`nav-item ${page === id ? "active" : ""}`}
+            onClick={() => setPage(id)}
+          >
+            <span>{ic}</span>
+            {({
+              home: tr("home"),
+              ledger: tr("ledger"),
+              stock: tr("stock"),
+              transactions: tr("transactions"),
+              help: tr("help")
+            })[id]}
+          </button>
+        ))}
+
+        <div className="sidebar-bottom">
+          <div className="avatar">
+            {(shop?.owner_name || "S")[0]}
+          </div>
+
+          <div className="shop-meta">
+            <b>{shop?.owner_name || "Shop owner"}</b>
+            <small>{shop?.shop_name || "My shop"}</small>
+            <button onClick={logout}>
+              ↪ {tr("logout")}
             </button>
-          ))}
-        </nav>
-
-        <div className="mt-8 hidden rounded-2xl bg-[#FAF8FD] p-4 md:block">
-          <p className="text-sm font-semibold">Need assistance?</p>
-          <p className="mt-1 text-xs leading-5 text-gray-500">
-            Let VANIKA help you manage your daily business.
-          </p>
-          <p className="mt-3 text-xs font-semibold text-[#7656A6]">
-            Voice-powered business management
-          </p>
-        </div>
-
-        <div className="mt-6 flex items-center gap-3 border-t border-purple-100 pt-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#D8C9F0] font-bold">
-            S
-          </div>
-          <div>
-            <p className="text-sm font-semibold">Shop Owner</p>
-            <p className="text-xs text-gray-400">My Business</p>
           </div>
         </div>
       </aside>
 
-      {/* MAIN CONTENT */}
-      <main className="min-w-0 flex-1 p-4 md:p-8">
-
-        {/* HEADER */}
-        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+      <main className="main-area">
+        <header className="topbar">
           <div>
-            <p className="text-sm text-gray-400">Welcome back!</p>
-            <h2 className="mt-1 text-2xl font-bold md:text-3xl">
-              {titles[active]}
-            </h2>
-            <p className="mt-1 text-sm text-gray-400">
-              Here's what's happening with your business today.
+            <p className="muted">
+              Welcome back, {shop?.owner_name || "Shop owner"}
             </p>
+            <h1>{title}</h1>
           </div>
 
-          <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            className="rounded-xl border border-purple-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#7656A6]"
-          >
-            <option>English</option>
-            <option>తెలుగు</option>
-            <option>हिन्दी</option>
-            <option>தமிழ்</option>
-            <option>ಕನ್ನಡ</option>
-            <option>മലയാളം</option>
-            <option>বাংলা</option>
-            <option>मराठी</option>
-            <option>ગુજરાતી</option>
-            <option>ਪੰਜਾਬੀ</option>
-            <option>ଓଡ଼ିଆ</option>
-            <option>অসমীয়া</option>
-            <option>اردو</option>
-          </select>
+          <div className="top-actions">
+            <select
+              value={lang}
+              onChange={e => setLang(e.target.value)}
+              aria-label="Interface language"
+            >
+              {Object.keys(LANGS).map(x => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+
+            <button
+              className="secondary"
+              onClick={load}
+              disabled={busy}
+            >
+              ↻ {tr("refresh")}
+            </button>
+          </div>
         </header>
 
-        {/* HOME SCREEN */}
-        {active === "Home" && (
+        {error && (
+          <div className="alert error">
+            {error}
+            <button onClick={() => setError("")}>×</button>
+          </div>
+        )}
+
+        {notice && (
+          <div className="alert success">
+            {notice}
+            <button onClick={() => setNotice("")}>×</button>
+          </div>
+        )}
+
+        {page === "home" && (
           <>
-            {/* VOICE ASSISTANT */}
-            <section className="mb-8 rounded-3xl bg-[#35245B] p-6 text-white shadow-lg md:p-9">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <span className="rounded-full bg-white/15 px-3 py-1 text-xs">
-                    YOUR AI BUSINESS PARTNER
+            <section className="hero">
+              <div className="hero-copy">
+                <span className="pill">
+                  ✦ YOUR AI BUSINESS PARTNER
+                </span>
+
+                <h2>
+                  Run your shop.
+                  <br />
+                  <em>Just say the word.</em>
+                </h2>
+
+                <p>{tr("welcome")}</p>
+
+                <div className="voice-actions">
+                  <button
+                    className={`mic ${listening ? "recording" : ""}`}
+                    onClick={listen}
+                    aria-label="Start voice command"
+                  >
+                    {listening ? "■" : "🎙"}
+                  </button>
+
+                  <span>
+                    {listening
+                      ? "Listening…"
+                      : speaking
+                        ? "VANIKA is speaking…"
+                        : tr("voice")}
+
+                    <small>
+                      Speak naturally in your selected language
+                    </small>
                   </span>
-                  <h3 className="mt-4 text-2xl font-bold md:text-3xl">
-                    Hello! How can I help you?
-                  </h3>
-                  <p className="mt-2 text-sm text-purple-200">
-                    Speak naturally in your preferred language.
-                  </p>
+
+                  {speaking && (
+                    <button
+                      type="button"
+                      className="stop-speaking"
+                      onClick={stopSpeaking}
+                    >
+                      ■ Stop speaking
+                    </button>
+                  )}
                 </div>
-                <div className="text-4xl">✦</div>
+
+                <form
+                  className="command"
+                  onSubmit={e => {
+                    e.preventDefault();
+
+                    if (voiceText.trim()) {
+                      runCommand(voiceText.trim());
+                    }
+
+                    setVoiceText("");
+                  }}
+                >
+                  <input
+                    value={voiceText}
+                    onChange={e => setVoiceText(e.target.value)}
+                    placeholder={tr("type")}
+                  />
+
+                  <button className="primary">Send</button>
+                </form>
+
+                {transcript && (
+                  <p className="transcript">
+                    Heard: {transcript}
+                  </p>
+                )}
+
+                {pending && (
+                  <div className="confirm-card">
+                    <b>Review before saving</b>
+
+                    <p>
+                      {pending.intent.replaceAll("_", " ")} ·{" "}
+                      {pending.customer || pending.item || ""} ·{" "}
+                      {pending.quantity || ""} ·{" "}
+                      {money(pending.amount)}
+                    </p>
+
+                    <button
+                      className="primary"
+                      onClick={confirmVoice}
+                    >
+                      {tr("confirm")}
+                    </button>
+
+                    <button
+                      className="secondary"
+                      onClick={() => setPending(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <div className="mt-7 flex flex-col items-center rounded-2xl border border-white/20 bg-white/10 p-6">
-                <button
-                  onClick={startListening}
-                  className="flex h-20 w-20 items-center justify-center rounded-full bg-white text-3xl text-[#7656A6] shadow-xl transition hover:scale-105"
-                >
-                  {listening ? "■" : "🎙"}
-                </button>
-
-                <p className="mt-4 font-semibold">
-                  {status === "listening" ? "Listening..." :
-                  status === "processing" ? "Processing..." :
-                  status === "speaking" ? "Speaking..." :
-                  "Tap to speak"}
-                </p>
-                <p className="mt-1 text-xs text-purple-200">
-                  {listening
-                    ? "Voice recognition will be connected next"
-                    : "Ask about sales, stock, payments or customers"}
-                </p>
+              <div className="hero-art">
+                <img
+                  src="/vanika-shop-illustration.png"
+                  alt="Illustration of a shopkeeper using VANIKA AI to manage her store"
+                />
               </div>
             </section>
-              
-{transcript && (
-  <div className="mt-4 rounded-xl bg-white p-4 text-[#35245B]">
-    <p className="text-xs font-semibold text-gray-400">
-      YOUR TRANSCRIPT
-    </p>
-    <p className="mt-2">{transcript}</p>
-  </div>
-)}
 
-{errorMessage && (
-  <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">
-    {errorMessage}
-  </p>
-)}
-
-{extractedData && (
-  <div className="mt-4 rounded-xl bg-white p-4 text-[#35245B]">
-    <h4 className="font-bold">Transaction Details</h4>
-
-    <p className="mt-2 text-sm">
-      Intent: {extractedData.intent}
-    </p>
-    <p className="text-sm">
-      Customer: {extractedData.customer || "Not identified"}
-    </p>
-    <p className="text-sm">
-      Amount: {extractedData.amount ?? "Not identified"}
-    </p>
-
-    <button
-      onClick={() => setShowDebug(!showDebug)}
-      className="mt-3 text-sm font-semibold text-[#7656A6]"
-    >
-      {showDebug ? "Hide JSON" : "Show JSON"}
-    </button>
-
-    {showDebug && (
-      <pre className="mt-3 overflow-x-auto rounded-lg bg-purple-50 p-3 text-xs">
-        {JSON.stringify(extractedData, null, 2)}
-      </pre>
-    )}
-  </div>
-)}
-
-
-            {/* BUSINESS SUMMARY */}
-            <div className="mb-5 flex items-center justify-between">
-              <h3 className="text-lg font-bold">Today's Summary</h3>
-              <span className="text-xs text-gray-400">Sample data</span>
-            </div>
-
-            <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {stats.map((stat) => (
-                <div
-                  key={stat.title}
-                  className="rounded-2xl border border-purple-100 bg-white p-5 shadow-sm"
-                >
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm text-gray-500">{stat.title}</p>
-                    <span className={`rounded-xl px-3 py-2 ${stat.color}`}>
-                      {stat.icon}
-                    </span>
-                  </div>
-                  <h3 className="mt-4 text-2xl font-bold">{stat.value}</h3>
-                  <p className="mt-1 text-xs text-gray-400">
-                    Demo figures
-                  </p>
-                </div>
+            <div className="stats-grid">
+              {[
+                [tr("customers"), summary.total_customers ?? customers.length, "♙"],
+                [tr("products"), summary.total_products ?? items.length, "▦"],
+                [tr("records"), summary.total_transactions ?? transactions.length, "↔"],
+                [tr("dues"), money(totalDues), "₹"]
+              ].map(([a, b, c]) => (
+                <article className="stat" key={a}>
+                  <span>{c}</span>
+                  <small>{a}</small>
+                  <strong>{b}</strong>
+                </article>
               ))}
             </div>
 
-            {/* RECENT TRANSACTIONS */}
-            <section className="rounded-2xl border border-purple-100 bg-white p-5 shadow-sm md:p-6">
-              <div className="mb-5 flex items-center justify-between">
-                <h3 className="font-bold">Recent Transactions</h3>
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>{tr("recent")}</h3>
+                  <p className="muted">
+                    Latest updates from your shop
+                  </p>
+                </div>
+
                 <button
-                  onClick={() => setActive("Transactions")}
-                  className="text-xs font-semibold text-[#7656A6] hover:underline"
+                  className="text-button"
+                  onClick={() => setPage("transactions")}
                 >
                   View all →
                 </button>
               </div>
 
-              <div className="space-y-4">
-                {transactions.map((transaction, index) => (
-                  <div
-                    key={index}
-                    className="flex items-center justify-between gap-3 border-b border-gray-100 pb-4 last:border-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-purple-50 text-lg text-[#7656A6]">
-                        {transaction.type === "credit" ? "＋" :
-                          transaction.type === "sale" ? "↗" :
-                          transaction.type === "payment" ? "✓" : "▦"}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">
-                          {transaction.name}
-                        </p>
-                        <p className="text-xs text-gray-400">
-                          {transaction.detail}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-sm font-bold">
-                      {transaction.amount}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <Activity
+                rows={sorted.slice(0, 5)}
+                customers={customers}
+                items={items}
+              />
             </section>
           </>
         )}
 
-        {/* OTHER SCREENS - INITIAL PLACEHOLDERS */}
-        {active !== "Home" && (
-          <section className="rounded-2xl border border-purple-100 bg-white p-8 shadow-sm">
-            <div className="mb-4 text-4xl">
-              {menu.find((item) => item.name === active)?.icon}
+        {page === "ledger" && (
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h3>{tr("customers")}</h3>
+                <p className="muted">
+                  Manage customer details and outstanding balances
+                </p>
+              </div>
+
+              <button
+                className="primary"
+                onClick={() =>
+                  setForm({
+                    kind: "customer",
+                    name: "",
+                    phone: ""
+                  })
+                }
+              >
+                ＋ {tr("addCustomer")}
+              </button>
             </div>
-            <h3 className="text-xl font-bold">{titles[active]}</h3>
-            <p className="mt-2 text-sm text-gray-500">
-              Your {active.toLowerCase()} workspace will appear here.
-            </p>
-            <p className="mt-4 rounded-xl bg-purple-50 p-4 text-sm text-[#7656A6]">
-              Module setup in progress.
-            </p>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{tr("name")}</th>
+                    <th>{tr("phone")}</th>
+                    <th>Balance</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {customers.map(c => (
+                    <tr key={c.id}>
+                      <td><b>{c.name}</b></td>
+                      <td>{c.phone || "—"}</td>
+                      <td>{money(c.balance)}</td>
+                      <td>
+                        <button
+                          className="link"
+                          onClick={() =>
+                            setForm({ kind: "customer", ...c })
+                          }
+                        >
+                          Edit
+                        </button>
+
+                        <button
+                          className="link danger-text"
+                          onClick={() =>
+                            removeEntity("customer", c.id)
+                          }
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {!customers.length && <Empty />}
+            </div>
           </section>
         )}
 
-        <footer className="mt-8 text-center text-xs text-gray-400">
+        {page === "stock" && (
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h3>{tr("stock")}</h3>
+                <p className="muted">
+                  Keep track of products and stock levels
+                </p>
+              </div>
+
+              <button
+                className="primary"
+                onClick={() =>
+                  setForm({
+                    kind: "item",
+                    name: "",
+                    aliases: "",
+                    stock_qty: 0,
+                    unit: "pieces",
+                    low_stock_threshold: 5
+                  })
+                }
+              >
+                ＋ {tr("addProduct")}
+              </button>
+            </div>
+
+            <div className="product-grid">
+              {items.map(i => (
+                <article className="product-card" key={i.id}>
+                  <div className="product-icon">▦</div>
+
+                  <div className="product-info">
+                    <b>{i.name}</b>
+
+                    <small>
+                      {(i.aliases || []).join(", ") ||
+                        "No alternate names"}
+                    </small>
+
+                    <strong>
+                      {i.stock_qty} {i.unit}
+                    </strong>
+
+                    <span
+                      className={`stock-tag ${
+                        Number(i.stock_qty) <=
+                        Number(i.low_stock_threshold)
+                          ? "low"
+                          : ""
+                      }`}
+                    >
+                      {Number(i.stock_qty) <=
+                      Number(i.low_stock_threshold)
+                        ? tr("low")
+                        : tr("available")}
+                    </span>
+                  </div>
+
+                  <div className="row-actions">
+                    <button
+                      className="link"
+                      onClick={() =>
+                        setForm({
+                          kind: "item",
+                          ...i,
+                          aliases: (i.aliases || []).join(", ")
+                        })
+                      }
+                    >
+                      Edit
+                    </button>
+
+                    <button
+                      className="link danger-text"
+                      onClick={() => removeEntity("item", i.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </article>
+              ))}
+
+              {!items.length && <Empty />}
+            </div>
+          </section>
+        )}
+
+        {page === "transactions" && (
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h3>{tr("all")}</h3>
+                <p className="muted">
+                  Sales, payments, credit and stock purchases
+                </p>
+              </div>
+
+              <div className="action-wrap">
+                {[
+                  ["sale", tr("recordSale")],
+                  ["payment", tr("payment")],
+                  ["credit", tr("credit")],
+                  ["purchase", tr("purchase")]
+                ].map(([k, label]) => (
+                  <button
+                    key={k}
+                    className="secondary"
+                    onClick={() => setForm({ kind: k })}
+                  >
+                    ＋ {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <Activity
+              rows={sorted}
+              customers={customers}
+              items={items}
+            />
+          </section>
+        )}
+
+        {page === "help" && (
+          <section className="panel tutorial">
+            <div className="panel-head">
+              <div>
+                <h3>{tr("tutorial")}</h3>
+                <p className="muted">
+                  A quick walkthrough to get started
+                </p>
+              </div>
+
+              <span className="pill">
+                STEP {tutorial + 1} / 3
+              </span>
+            </div>
+
+            <img
+              src="/vanika-shop-illustration.png"
+              alt="VANIKA AI shop guide"
+            />
+
+            <div className="tutorial-step">
+              <span>0{tutorial + 1}</span>
+
+              <div>
+                <h3>
+                  {[
+                    tr("step1"),
+                    tr("step2"),
+                    tr("step3")
+                  ][tutorial]}
+                </h3>
+
+                <p className="muted">
+                  {[
+                    "Open Customers and Inventory to add your shop records.",
+                    "Tap the microphone or type a command. VANIKA understands supported Indian languages.",
+                    "Check the customer, product, quantity and amount. Confirm to save safely."
+                  ][tutorial]}
+                </p>
+              </div>
+            </div>
+
+            <div className="tutorial-controls">
+              <button
+                className="secondary"
+                disabled={tutorial === 0}
+                onClick={() => setTutorial(tutorial - 1)}
+              >
+                Back
+              </button>
+
+              <button
+                className="primary"
+                onClick={() =>
+                  setTutorial(tutorial === 2 ? 0 : tutorial + 1)
+                }
+              >
+                {tutorial === 2 ? "Start again" : "Next step"}
+              </button>
+            </div>
+          </section>
+        )}
+
+        <footer>
           VANIKA AI · Your Business. Your Language. Your Voice.
         </footer>
       </main>
+
+      {form && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={e => {
+            if (e.target === e.currentTarget) setForm(null);
+          }}
+        >
+          <form
+            className="modal"
+            onSubmit={
+              form.kind === "customer" || form.kind === "item"
+                ? saveEntity
+                : e => saveTransaction(form.kind, e)
+            }
+          >
+            <div className="panel-head">
+              <h3>
+                {form.id ? "Edit" : "Add"}{" "}
+                {form.kind === "customer"
+                  ? "customer"
+                  : form.kind === "item"
+                    ? "product"
+                    : form.kind}
+              </h3>
+
+              <button
+                type="button"
+                className="close"
+                onClick={() => setForm(null)}
+              >
+                ×
+              </button>
+            </div>
+
+            {(form.kind === "customer" ||
+              form.kind === "item") && (
+              <>
+                <label>
+                  {tr("name")}
+
+                  <input
+                    required
+                    value={form.name || ""}
+                    onChange={e =>
+                      setForm({
+                        ...form,
+                        name: e.target.value
+                      })
+                    }
+                  />
+                </label>
+
+                {form.kind === "customer" ? (
+                  <label>
+                    {tr("phone")}
+
+                    <input
+                      value={form.phone || ""}
+                      onChange={e =>
+                        setForm({
+                          ...form,
+                          phone: e.target.value
+                        })
+                      }
+                    />
+                  </label>
+                ) : (
+                  <>
+                    <label>
+                      {tr("aliases")}
+
+                      <input
+                        value={form.aliases || ""}
+                        onChange={e =>
+                          setForm({
+                            ...form,
+                            aliases: e.target.value
+                          })
+                        }
+                      />
+                    </label>
+
+                    <div className="form-two">
+                      <label>
+                        Opening stock
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={form.stock_qty ?? 0}
+                          onChange={e =>
+                            setForm({
+                              ...form,
+                              stock_qty: e.target.value
+                            })
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        {tr("unit")}
+
+                        <input
+                          list="vanika-units"
+                          value={form.unit || "pieces"}
+                          onChange={e =>
+                            setForm({
+                              ...form,
+                              unit: e.target.value
+                            })
+                          }
+                          placeholder="Choose or type a unit"
+                          required
+                        />
+
+                        <datalist id="vanika-units">
+                          {UNITS.map(u => (
+                            <option key={u} value={u} />
+                          ))}
+                        </datalist>
+                      </label>
+                    </div>
+
+                    <label>
+                      {tr("threshold")}
+
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={form.low_stock_threshold ?? 5}
+                        onChange={e =>
+                          setForm({
+                            ...form,
+                            low_stock_threshold: e.target.value
+                          })
+                        }
+                      />
+                    </label>
+                  </>
+                )}
+              </>
+            )}
+
+            {[
+              "sale",
+              "payment",
+              "credit",
+              "purchase"
+            ].includes(form.kind) && (
+              <>
+                {["sale", "payment", "credit"].includes(
+                  form.kind
+                ) && (
+                  <label>
+                    Customer
+
+                    <select
+                      required
+                      value={tx.customer_id}
+                      onChange={e =>
+                        setTx({
+                          ...tx,
+                          customer_id: e.target.value
+                        })
+                      }
+                    >
+                      <option value="">Choose customer</option>
+
+                      {customers.map(c => (
+                        <option value={c.id} key={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {["sale", "purchase"].includes(form.kind) && (
+                  <label>
+                    Product
+
+                    <select
+                      required
+                      value={tx.item_id}
+                      onChange={e =>
+                        setTx({
+                          ...tx,
+                          item_id: e.target.value
+                        })
+                      }
+                    >
+                      <option value="">Choose product</option>
+
+                      {items.map(i => (
+                        <option value={i.id} key={i.id}>
+                          {i.name} · {i.stock_qty} {i.unit}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {["sale", "purchase"].includes(form.kind) && (
+                  <label>
+                    {tr("quantity")}
+
+                    <input
+                      required
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      value={tx.quantity}
+                      onChange={e =>
+                        setTx({
+                          ...tx,
+                          quantity: e.target.value
+                        })
+                      }
+                    />
+                  </label>
+                )}
+
+                <label>
+                  {tr("amount")}
+
+                  <input
+                    required
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={tx.amount}
+                    onChange={e =>
+                      setTx({
+                        ...tx,
+                        amount: e.target.value
+                      })
+                    }
+                  />
+                </label>
+              </>
+            )}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setForm(null)}
+              >
+                {tr("cancel")}
+              </button>
+
+              <button className="primary">
+                {tr("save")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
 
-export default App;
+function Empty() {
+  return (
+    <div className="empty-state">
+      <span>✧</span>
+      <p>Nothing here yet. Add your first record to get started.</p>
+    </div>
+  );
+}
+
+function Activity({ rows, customers, items }) {
+  if (!rows.length) return <Empty />;
+
+  return (
+    <div className="activity-list">
+      {rows.map(x => {
+        const c = customers.find(z => z.id === x.customer_id);
+        const i = items.find(z => z.id === x.item_id);
+
+        const label =
+          x.type === "sale"
+            ? "Sale"
+            : x.type === "payment"
+              ? "Payment received"
+              : x.type === "credit"
+                ? "Credit added"
+                : "Stock purchase";
+
+        return (
+          <div className="activity-row" key={x.id}>
+            <div className="activity-icon">
+              {x.type === "sale"
+                ? "↗"
+                : x.type === "payment"
+                  ? "✓"
+                  : x.type === "credit"
+                    ? "＋"
+                    : "▦"}
+            </div>
+
+            <div className="activity-text">
+              <b>{c?.name || i?.name || label}</b>
+
+              <small>
+                {label}
+                {i && c ? ` · ${i.name}` : ""}
+                {x.quantity
+                  ? ` · ${x.quantity} ${i?.unit || ""}`
+                  : ""}
+              </small>
+            </div>
+
+            <strong>{money(x.amount)}</strong>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
