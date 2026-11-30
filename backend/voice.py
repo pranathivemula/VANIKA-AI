@@ -98,7 +98,7 @@ def generate_speech(request: SpeechRequest):
 
     payload = {
         "text": request.text,
-        "target_language_code": request.language_code,
+        "language_code": request.language_code,
         "model": "bulbul:v4-flash",
         "output_audio_codec": "mp3"
     }

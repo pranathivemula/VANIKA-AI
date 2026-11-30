@@ -1,5 +1,6 @@
 
 import sqlite3
+import os
 from datetime import datetime
 
 from sqlalchemy import (
@@ -19,8 +20,11 @@ from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 # =====================================
 # DATABASE CONFIGURATION
 # =====================================
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "sqlite:///./vanika.db"
+)
 
-DATABASE_URL = "sqlite:///./vanika.db"
 
 engine = create_engine(
     DATABASE_URL,

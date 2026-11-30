@@ -16,8 +16,15 @@ app.include_router(auth_router)
 app.include_router(voice_router)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 class CustomerInput(BaseModel):
@@ -208,7 +215,7 @@ Return ONLY JSON with keys: intent, scope, customer_id, item_id, quantity, amoun
     intent = ai.get("intent")
     if intent not in allowed: raise HTTPException(502, "AI returned an unsupported command.")
     scope = ai.get("scope", "none")
-    if scope not in ["all", "specific", "none", "low"]: scope = "none"
+    if scope not in ["all", "specific", "none"]: scope = "none"
     cid, iid = ai.get("customer_id"), ai.get("item_id")
     if cid is not None and not db.query(Customer).filter(Customer.id == cid, Customer.shop_id == current_shop.id).first(): cid = None; ai["needs_clarification"] = True
     if iid is not None and not db.query(Item).filter(Item.id == iid, Item.shop_id == current_shop.id).first(): iid = None; ai["needs_clarification"] = True
